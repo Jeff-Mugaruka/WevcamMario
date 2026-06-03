@@ -803,7 +803,11 @@ Type de projet : Prototype académique IHM
 
 Projet réalisé dans le cadre d’un travail académique sur l’interaction homme-machine par reconnaissance gestuelle.
 
-Nom du projet : **webcamMario**  
-Type : Jeu 2D contrôlé par webcam  
-Langage : Python  
-Bibliothèques principales : MediaPipe, OpenCV, Pygame
+**Nom du projet** : webcamMario  
+**Type de projet** : Jeu 2D contrôlé par webcam  
+**Langage principal** : Python  
+**Bibliothèques principales** : MediaPipe, OpenCV, Pygame  
+
+**Auteur** : Jeff Mugaruka Chihyoka  
+**Profil** : Ingénieur Civil en Computer Engineering  
+**Email** : mugarukachihyoka@gmail.com
