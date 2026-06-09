@@ -7,11 +7,12 @@ Il orchestre :
 - la webcam ;
 - le détecteur de main MediaPipe ;
 - l'analyseur de doigts ;
-- la vue de debug ;
 - la conversion vers l'objet Command.
 
-Responsabilité :
-    doigts détectés → Command(left, right, jump)
+Nouvelle logique :
+La fenêtre OpenCV séparée n'est plus utilisée.
+La dernière image webcam est conservée pour être affichée directement
+dans la fenêtre principale Pygame.
 """
 
 import time
@@ -23,7 +24,6 @@ from controls.command import Command
 from camera.webcam import Webcam
 from vision.hand_detector import HandDetector
 from vision.finger_analyzer import FingerAnalyzer, FingerState
-from vision.finger_debug_view import FingerDebugView
 
 
 class HandController:
@@ -40,7 +40,7 @@ class HandController:
     def __init__(
         self,
         camera_index=settings.CAMERA_INDEX,
-        show_debug=settings.SHOW_DEBUG_CAMERA
+        show_debug=False
     ):
         """
         Initialise toute la chaîne de contrôle par la main.
@@ -50,7 +50,8 @@ class HandController:
                 index de la webcam.
 
             show_debug :
-                True pour afficher la fenêtre caméra de debug.
+                conservé pour compatibilité.
+                Dans cette version, la fenêtre OpenCV séparée n'est plus utilisée.
         """
 
         # Capture webcam.
@@ -65,17 +66,23 @@ class HandController:
         # Analyse géométrique des doigts.
         self.finger_analyzer = FingerAnalyzer()
 
-        # Vue de debug OpenCV.
-        self.debug_view = FingerDebugView() if show_debug else None
-
         # Dernier état connu des doigts.
         self.last_finger_state = FingerState()
 
         # Dernière commande produite.
         self.last_command = Command(source="HAND", label="NEUTRE")
 
+        # Dernière image webcam lue.
+        # Elle sera affichée dans le panneau droit de la fenêtre Pygame.
+        self.last_frame_bgr = None
+
+        # Derniers landmarks détectés.
+        # Ils seront utilisés pour dessiner les points MediaPipe
+        # directement dans le panneau webcam intégré.
+        self.last_hand_landmarks = None
+
         # État précédent du pouce.
-        # Sert à déclencher le saut seulement au moment où le pouce vient d'être levé.
+        # Sert à déclencher le saut uniquement lorsque le pouce vient d'être levé.
         self.previous_thumb_state = False
 
         # Dernier instant où un saut a été déclenché.
@@ -85,32 +92,23 @@ class HandController:
         """
         Transforme l'état du pouce en impulsion de saut.
 
-        Pourquoi ne pas simplement faire :
-            jump = thumb_extended
+        Le saut est déclenché uniquement au passage :
+            pouce replié -> pouce déployé
 
-        Parce que si le pouce reste levé pendant 1 seconde,
-        le joueur pourrait recevoir 60 demandes de saut à 60 FPS.
-
-        On veut plutôt détecter le passage :
-            pouce replié → pouce déployé
-
-        C'est ce qu'on appelle un front montant.
+        Cela évite que le joueur saute plusieurs fois si le pouce reste levé.
         """
 
         now = time.time()
 
         jump = False
 
-        # Le saut est déclenché uniquement si le pouce vient d'être levé.
         thumb_just_raised = thumb_extended and not self.previous_thumb_state
 
         if thumb_just_raised:
-            # Le cooldown évite les sauts parasites.
             if now - self.last_jump_time >= settings.JUMP_COOLDOWN:
                 jump = True
                 self.last_jump_time = now
 
-        # Mémorisation de l'état actuel pour la prochaine frame.
         self.previous_thumb_state = thumb_extended
 
         return jump
@@ -125,7 +123,7 @@ class HandController:
 
         Retour :
             Command :
-                commande de jeu abstraite.
+                commande abstraite utilisée par le jeu.
         """
 
         command = Command(source="HAND")
@@ -133,14 +131,19 @@ class HandController:
         # ----------------------------------------------------
         # Déplacement horizontal
         # ----------------------------------------------------
-        # Index seul : droite.
-        # Petit doigt seul : gauche.
-        # Index + petit doigt : conflit, donc aucun déplacement.
+        # Index seul : aller à droite.
         if finger_state.index_extended and not finger_state.pinky_extended:
             command.right = True
 
+        # Petit doigt seul : aller à gauche.
         elif finger_state.pinky_extended and not finger_state.index_extended:
             command.left = True
+
+        # Index + petit doigt :
+        # conflit gauche/droite, donc aucun déplacement horizontal.
+        else:
+            command.left = False
+            command.right = False
 
         # ----------------------------------------------------
         # Saut
@@ -168,36 +171,35 @@ class HandController:
         success, frame = self.webcam.read_frame()
 
         if not success:
+            self.last_frame_bgr = None
+            self.last_hand_landmarks = None
             self.last_finger_state = FingerState(label="ERREUR_CAMERA")
             self.last_command = Command(source="HAND", label="NEUTRE")
             return self.last_command
 
+        # On garde l'image courante pour l'affichage dans Pygame.
+        self.last_frame_bgr = frame.copy()
+
         # Détection de la main.
         hand_landmarks, _ = self.hand_detector.detect(frame)
+
+        # Sauvegarde des landmarks pour le panneau webcam.
+        self.last_hand_landmarks = hand_landmarks
 
         # Analyse des doigts.
         finger_state = self.finger_analyzer.analyze(hand_landmarks)
 
-        # Si aucune main n'est détectée, il faut aussi réinitialiser
-        # l'état précédent du pouce pour éviter un faux saut au retour.
+        # Si aucune main n'est détectée, on réinitialise l'état du pouce.
+        # Cela évite un faux saut lorsque la main revient dans le champ.
         if hand_landmarks is None:
             self.previous_thumb_state = False
 
-        # Conversion doigts → commande.
+        # Conversion doigts -> commande.
         command = self._map_fingers_to_command(finger_state)
 
-        # Sauvegarde pour le HUD ou le debug.
+        # Sauvegarde pour le HUD et le panneau webcam.
         self.last_finger_state = finger_state
         self.last_command = command
-
-        # Affichage de la fenêtre de debug si activée.
-        if self.debug_view is not None:
-            self.debug_view.draw(
-                frame_bgr=frame,
-                hand_landmarks=hand_landmarks,
-                finger_state=finger_state,
-                command=command
-            )
 
         return command
 
@@ -208,9 +210,8 @@ class HandController:
 
         if self.webcam is not None:
             self.webcam.release()
+            self.webcam = None
 
         if self.hand_detector is not None:
             self.hand_detector.close()
-
-        if self.debug_view is not None:
-            self.debug_view.close()
+            self.hand_detector = None

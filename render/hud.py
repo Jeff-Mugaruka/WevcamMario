@@ -6,6 +6,7 @@ Ce module affiche les informations textuelles du jeu.
 Responsabilité :
 - afficher le score ;
 - afficher les vies ;
+- afficher le chronomètre ;
 - afficher la commande actuelle ;
 - afficher l'état de la webcam ;
 - afficher l'état du pouce, de l'index et du petit doigt.
@@ -34,23 +35,7 @@ class HUD:
 
     def _draw_text(self, screen, text, x, y, font=None, color=None):
         """
-        Méthode utilitaire pour dessiner du texte.
-
-        Paramètres :
-            screen :
-                surface Pygame.
-
-            text :
-                texte à afficher.
-
-            x, y :
-                position du texte.
-
-            font :
-                police utilisée.
-
-            color :
-                couleur du texte.
+        Dessine du texte sur l'écran.
         """
 
         if font is None:
@@ -62,11 +47,40 @@ class HUD:
         surface = font.render(text, True, color)
         screen.blit(surface, (x, y))
 
-    def draw(self, screen, player, command, game_state, finger_state, hand_available):
+    def _format_time(self, seconds):
+        """
+        Convertit un nombre de secondes en format MM:SS.
+
+        Exemple :
+            300 -> 05:00
+            75  -> 01:15
+            9   -> 00:09
+        """
+
+        seconds = max(0, int(seconds))
+
+        minutes = seconds // 60
+        remaining_seconds = seconds % 60
+
+        return f"{minutes:02d}:{remaining_seconds:02d}"
+
+    def draw(
+        self,
+        screen,
+        player,
+        command,
+        game_state,
+        finger_state,
+        hand_available,
+        remaining_time
+    ):
         """
         Dessine le HUD complet.
 
         Paramètres :
+            screen :
+                surface Pygame sur laquelle afficher le HUD.
+
             player :
                 joueur courant.
 
@@ -78,24 +92,27 @@ class HUD:
 
             finger_state :
                 état des doigts retourné par HandController.
-                Peut être None si la webcam est indisponible.
 
             hand_available :
-                booléen indiquant si la webcam/MediaPipe est disponible.
+                indique si la webcam/MediaPipe est disponible.
+
+            remaining_time :
+                temps restant en secondes.
         """
 
-        # Fond léger pour améliorer la lisibilité.
+        # Fond blanc du HUD.
         pygame.draw.rect(
             screen,
             settings.WHITE,
-            (15, 15, 420, 155),
+            (15, 15, 455, 185),
             border_radius=8
         )
 
+        # Bordure du HUD.
         pygame.draw.rect(
             screen,
             settings.GRAY,
-            (15, 15, 420, 155),
+            (15, 15, 455, 185),
             2,
             border_radius=8
         )
@@ -108,12 +125,26 @@ class HUD:
             30
         )
 
+        # Chronomètre.
+        formatted_time = self._format_time(remaining_time)
+
+        # Couleur rouge si le temps devient critique.
+        time_color = settings.RED if remaining_time <= 30 else settings.BLACK
+
+        self._draw_text(
+            screen,
+            f"Temps restant : {formatted_time}",
+            30,
+            58,
+            color=time_color
+        )
+
         # État du jeu.
         self._draw_text(
             screen,
             f"Etat : {game_state.name}",
             30,
-            58
+            86
         )
 
         # Commande finale.
@@ -121,17 +152,17 @@ class HUD:
             screen,
             f"Commande : {command.label}",
             30,
-            86
+            114
         )
 
-        # État webcam.
+        # État de la webcam.
         webcam_text = "Webcam : active" if hand_available else "Webcam : indisponible"
 
         self._draw_text(
             screen,
             webcam_text,
             30,
-            114,
+            142,
             font=self.small_font
         )
 
@@ -149,7 +180,7 @@ class HUD:
             screen,
             fingers_text,
             30,
-            140,
+            168,
             font=self.small_font
         )
 

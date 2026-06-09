@@ -1,7 +1,7 @@
 """
 config/settings.py
 
-Ce fichier contient toutes les constantes globales du projet WebcamMario.
+Ce module contient toutes les constantes globales du projet webcamMario.
 
 Objectif :
 - centraliser les paramètres importants ;
@@ -11,25 +11,44 @@ Objectif :
 
 
 # ============================================================
-# CONFIGURATION DE LA FENÊTRE PYGAME
+# CONFIGURATION DE LA FENÊTRE PRINCIPALE
 # ============================================================
 
-# Largeur de la fenêtre du jeu en pixels.
-SCREEN_WIDTH = 1000
+WINDOW_WIDTH = 1400
+WINDOW_HEIGHT = 700
 
-# Hauteur de la fenêtre du jeu en pixels.
+MIN_WINDOW_WIDTH = 900
+MIN_WINDOW_HEIGHT = 520
+
+CAMERA_PANEL_RATIO = 0.32
+
+CAMERA_PANEL_MIN_WIDTH = 320
+CAMERA_PANEL_MAX_WIDTH = 520
+
+
+# ============================================================
+# CONFIGURATION DE LA SURFACE LOGIQUE DU JEU
+# ============================================================
+
+SCREEN_WIDTH = 1000
 SCREEN_HEIGHT = 600
 
-# Nombre d'images par seconde.
 FPS = 60
 
 
 # ============================================================
-# CONFIGURATION DU MONDE
+# CONFIGURATION DU CHRONOMÈTRE
 # ============================================================
 
-# Largeur totale du niveau.
-# Le niveau est plus large que la fenêtre pour permettre le scrolling.
+# Durée totale du niveau en secondes.
+# 5 minutes = 300 secondes.
+GAME_DURATION_SECONDS = 5 * 60
+
+
+# ============================================================
+# CONFIGURATION DU MONDE DU JEU
+# ============================================================
+
 LEVEL_WIDTH = 3400
 
 
@@ -37,30 +56,20 @@ LEVEL_WIDTH = 3400
 # CONFIGURATION DU JOUEUR
 # ============================================================
 
-# Largeur du joueur.
 PLAYER_WIDTH = 42
-
-# Hauteur du joueur.
 PLAYER_HEIGHT = 54
 
-# Position initiale du joueur.
 PLAYER_START_X = 80
 PLAYER_START_Y = 440
 
-# Vitesse horizontale du joueur.
 PLAYER_SPEED = 6
 
-# Force du saut.
-# Valeur négative car l'axe Y de Pygame augmente vers le bas.
+# Valeur négative car l'axe Y augmente vers le bas dans Pygame.
 PLAYER_JUMP_FORCE = -16
 
-# Gravité appliquée au joueur à chaque frame.
 GRAVITY = 0.8
-
-# Vitesse maximale de chute.
 MAX_FALL_SPEED = 18
 
-# Nombre de vies initial.
 PLAYER_INITIAL_LIVES = 3
 
 
@@ -68,36 +77,26 @@ PLAYER_INITIAL_LIVES = 3
 # CONFIGURATION WEBCAM / MEDIAPIPE
 # ============================================================
 
-# Index de la webcam principale.
 CAMERA_INDEX = 0
 
-# Effet miroir pour rendre le contrôle plus naturel.
 CAMERA_MIRROR = True
 
-# Affichage de la fenêtre de debug caméra.
-SHOW_DEBUG_CAMERA = True
+# La caméra est intégrée dans la fenêtre principale Pygame.
+SHOW_DEBUG_CAMERA = False
 
-# Nombre maximum de mains à détecter.
 MAX_NUM_HANDS = 1
 
-# Seuil de confiance pour la détection de la main.
 HAND_DETECTION_CONFIDENCE = 0.70
-
-# Seuil de confiance pour le suivi de la main.
 HAND_TRACKING_CONFIDENCE = 0.70
 
 
 # ============================================================
-# CONFIGURATION DES DOIGTS
+# CONFIGURATION DE LA RECONNAISSANCE DES DOIGTS
 # ============================================================
 
-# Nombre de frames utilisées pour stabiliser la détection.
 FINGER_STABILIZATION_FRAMES = 5
-
-# Nombre minimal de détections positives parmi les dernières frames.
 FINGER_MIN_TRUE_FRAMES = 3
 
-# Délai minimal entre deux sauts déclenchés par le pouce.
 JUMP_COOLDOWN = 0.35
 
 

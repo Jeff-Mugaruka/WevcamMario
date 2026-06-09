@@ -3,16 +3,13 @@ core/game.py
 
 Ce module contient la classe Game.
 
-Responsabilité :
-- initialiser Pygame ;
-- initialiser les contrôleurs ;
-- créer le joueur et le niveau ;
-- gérer la boucle principale ;
-- mettre à jour le jeu ;
-- afficher le jeu ;
-- libérer proprement les ressources.
-
-C'est l'orchestrateur principal du projet.
+Version actuelle :
+- une seule fenêtre Pygame principale ;
+- zone gauche pour le jeu ;
+- zone droite pour la webcam intégrée ;
+- fenêtre redimensionnable ;
+- chronomètre de 5 minutes ;
+- game over si le temps arrive à 0 avant la fin du niveau.
 """
 
 import sys
@@ -33,11 +30,12 @@ from physics.collision import CollisionManager
 
 from render.renderer import Renderer
 from render.hud import HUD
+from render.camera_panel import CameraPanel
 
 
 class Game:
     """
-    Classe principale du projet WebcamMario.
+    Classe principale du projet webcamMario.
     """
 
     def __init__(self):
@@ -52,12 +50,19 @@ class Game:
         pygame.init()
 
         self.screen = pygame.display.set_mode(
-            (settings.SCREEN_WIDTH, settings.SCREEN_HEIGHT)
+            (settings.WINDOW_WIDTH, settings.WINDOW_HEIGHT),
+            pygame.RESIZABLE
         )
 
-        pygame.display.set_caption("WebcamMario - Controle par doigts")
+        pygame.display.set_caption("webcamMario - Jeu + Camera integree")
 
         self.clock = pygame.time.Clock()
+
+        # Surface logique interne du jeu.
+        # Le jeu est dessiné ici puis redimensionné dans la zone gauche.
+        self.game_surface = pygame.Surface(
+            (settings.SCREEN_WIDTH, settings.SCREEN_HEIGHT)
+        )
 
         # ----------------------------------------------------
         # État du jeu
@@ -66,14 +71,24 @@ class Game:
         self.state = GameState.RUNNING
 
         # ----------------------------------------------------
+        # Chronomètre
+        # ----------------------------------------------------
+
+        # Temps restant avant la fin du niveau.
+        self.remaining_time = settings.GAME_DURATION_SECONDS
+
+        # Durée réelle d'une frame en secondes.
+        self.delta_time = 0
+
+        # ----------------------------------------------------
         # Contrôleurs d'entrée
         # ----------------------------------------------------
 
         self.input_manager = InputManager()
         self.keyboard_controller = KeyboardController()
 
-        # Le contrôleur main est initialisé séparément.
-        # Cela permet au jeu de fonctionner même si MediaPipe ou la webcam échoue.
+        # Le contrôleur main peut échouer si la webcam ou MediaPipe
+        # n'est pas disponible. Dans ce cas, le clavier reste utilisable.
         self.hand_controller = self._initialize_hand_controller()
 
         # ----------------------------------------------------
@@ -90,8 +105,9 @@ class Game:
 
         self.renderer = Renderer()
         self.hud = HUD()
+        self.camera_panel = CameraPanel()
 
-        # Position horizontale de la caméra.
+        # Position horizontale de la caméra du jeu.
         self.camera_x = 0
 
         # Dernière commande finale.
@@ -101,13 +117,7 @@ class Game:
         """
         Initialise le contrôleur main.
 
-        Le contrôleur main dépend de :
-        - OpenCV ;
-        - MediaPipe ;
-        - la webcam.
-
-        Ces éléments peuvent échouer selon l'environnement.
-        On isole donc cette initialisation pour ne pas bloquer le jeu.
+        Retourne None si la webcam ou MediaPipe ne peut pas être lancé.
         """
 
         try:
@@ -115,7 +125,7 @@ class Game:
 
             return HandController(
                 camera_index=settings.CAMERA_INDEX,
-                show_debug=settings.SHOW_DEBUG_CAMERA
+                show_debug=False
             )
 
         except Exception as error:
@@ -125,16 +135,80 @@ class Game:
 
             return None
 
+    def get_layout_rects(self):
+        """
+        Calcule les deux zones principales de la fenêtre :
+
+        - zone gauche : jeu ;
+        - zone droite : webcam.
+        """
+
+        window_width, window_height = self.screen.get_size()
+
+        camera_width = int(window_width * settings.CAMERA_PANEL_RATIO)
+
+        camera_width = max(settings.CAMERA_PANEL_MIN_WIDTH, camera_width)
+        camera_width = min(settings.CAMERA_PANEL_MAX_WIDTH, camera_width)
+
+        # Sécurité : garder une largeur minimale pour le jeu.
+        if window_width - camera_width < 500:
+            camera_width = max(250, window_width - 500)
+
+        game_width = window_width - camera_width
+
+        game_rect = pygame.Rect(
+            0,
+            0,
+            game_width,
+            window_height
+        )
+
+        camera_rect = pygame.Rect(
+            game_width,
+            0,
+            camera_width,
+            window_height
+        )
+
+        return game_rect, camera_rect
+
+    def fit_game_surface_rect(self, target_rect):
+        """
+        Calcule le rectangle dans lequel la surface du jeu doit être affichée.
+
+        Le but est de garder les proportions du jeu sans déformation.
+        """
+
+        source_width = settings.SCREEN_WIDTH
+        source_height = settings.SCREEN_HEIGHT
+
+        scale = min(
+            target_rect.width / source_width,
+            target_rect.height / source_height
+        )
+
+        new_width = int(source_width * scale)
+        new_height = int(source_height * scale)
+
+        x = target_rect.x + (target_rect.width - new_width) // 2
+        y = target_rect.y + (target_rect.height - new_height) // 2
+
+        return pygame.Rect(x, y, new_width, new_height)
+
     def reset_game(self):
         """
         Réinitialise complètement la partie.
 
         Cette méthode est appelée lorsque l'utilisateur appuie sur R.
+        Elle remet aussi le chronomètre à 5 minutes.
         """
 
         self.player.reset_full()
         self.level.reset()
         self.state = GameState.RUNNING
+
+        # Réinitialisation du chronomètre.
+        self.remaining_time = settings.GAME_DURATION_SECONDS
 
     def toggle_pause(self):
         """
@@ -147,21 +221,35 @@ class Game:
         elif self.state == GameState.PAUSED:
             self.state = GameState.RUNNING
 
+    def update_timer(self):
+        """
+        Met à jour le compte à rebours.
+
+        Le temps diminue uniquement lorsque le jeu est en cours.
+        Si le temps arrive à 0, le jeu passe en GAME_OVER.
+        """
+
+        if self.state != GameState.RUNNING:
+            return
+
+        self.remaining_time -= self.delta_time
+
+        if self.remaining_time <= 0:
+            self.remaining_time = 0
+            self.state = GameState.GAME_OVER
+
     def compute_camera(self):
         """
-        Calcule la position horizontale de la caméra.
+        Calcule la position horizontale de la caméra du jeu.
 
-        Le joueur reste globalement centré à l'écran,
-        sauf au début et à la fin du niveau.
+        Le calcul se fait sur la résolution logique interne du jeu.
         """
 
         self.camera_x = self.player.rect.centerx - settings.SCREEN_WIDTH // 2
 
-        # Empêche la caméra d'aller avant le début du niveau.
         if self.camera_x < 0:
             self.camera_x = 0
 
-        # Empêche la caméra d'aller au-delà de la fin du niveau.
         max_camera_x = settings.LEVEL_WIDTH - settings.SCREEN_WIDTH
 
         if self.camera_x > max_camera_x:
@@ -172,16 +260,13 @@ class Game:
         Lit les entrées clavier et main, puis retourne la commande finale.
         """
 
-        # Commande clavier.
         keyboard_command = self.keyboard_controller.get_command(events)
 
-        # Commande main.
         if self.hand_controller is not None:
             hand_command = self.hand_controller.get_command()
         else:
             hand_command = Command(source="HAND_DISABLED", label="NEUTRE")
 
-        # Fusion clavier + main.
         final_command = self.input_manager.merge_commands(
             keyboard_command,
             hand_command
@@ -197,11 +282,6 @@ class Game:
         - quitter ;
         - recommencer ;
         - pause.
-
-        Retour :
-            bool :
-                True si le jeu doit continuer la mise à jour normale.
-                False si la commande système interrompt la frame.
         """
 
         if command.quit:
@@ -227,19 +307,15 @@ class Game:
         2. appliquer la gravité ;
         3. mettre à jour les ennemis ;
         4. gérer les collisions ;
-        5. mettre à jour l'état du jeu.
+        5. gérer la victoire ou le game over ;
+        6. mettre à jour le chronomètre.
         """
 
-        # Application de la commande au joueur.
         self.player.apply_command(command)
-
-        # Application de la gravité.
         self.player.apply_gravity()
 
-        # Mise à jour des ennemis.
         self.level.update_enemies()
 
-        # Gestion des collisions.
         collision_events = self.collision_manager.update(
             self.player,
             self.level
@@ -247,66 +323,109 @@ class Game:
 
         if collision_events["game_over"]:
             self.state = GameState.GAME_OVER
+            return
 
-        elif collision_events["victory"]:
+        if collision_events["victory"]:
             self.state = GameState.VICTORY
+            return
 
-    def render(self):
+        # Le chrono continue seulement si le joueur n'a pas gagné
+        # et si le jeu n'est pas terminé.
+        self.update_timer()
+
+    def render_game_surface(self):
         """
-        Dessine une frame complète du jeu.
+        Dessine le jeu sur la surface logique interne.
         """
 
-        # Calcul de la caméra.
         self.compute_camera()
 
-        # Dessin du monde.
         self.renderer.draw_world(
-            screen=self.screen,
+            screen=self.game_surface,
             level=self.level,
             player=self.player,
             camera_x=self.camera_x
         )
 
-        # État des doigts pour le HUD.
         finger_state = None
 
         if self.hand_controller is not None:
             finger_state = self.hand_controller.last_finger_state
 
-        # Dessin du HUD.
         self.hud.draw(
-            screen=self.screen,
+            screen=self.game_surface,
             player=self.player,
             command=self.current_command,
             game_state=self.state,
             finger_state=finger_state,
-            hand_available=self.hand_controller is not None
+            hand_available=self.hand_controller is not None,
+            remaining_time=self.remaining_time
         )
 
-        # Messages selon l'état du jeu.
         if self.state == GameState.PAUSED:
             self.renderer.draw_message(
-                self.screen,
+                self.game_surface,
                 "PAUSE",
                 "Appuie sur P pour reprendre"
             )
 
         elif self.state == GameState.GAME_OVER:
             self.renderer.draw_message(
-                self.screen,
+                self.game_surface,
                 "GAME OVER",
                 "Appuie sur R pour recommencer"
             )
 
         elif self.state == GameState.VICTORY:
             self.renderer.draw_message(
-                self.screen,
+                self.game_surface,
                 "NIVEAU TERMINE",
                 "Appuie sur R pour rejouer"
             )
 
-        # Mise à jour de l'écran.
+    def render(self):
+        """
+        Dessine une frame complète de la fenêtre principale.
+        """
+
+        game_rect, camera_rect = self.get_layout_rects()
+
+        self.screen.fill(settings.BLACK)
+
+        # Dessin du jeu sur la surface logique.
+        self.render_game_surface()
+
+        # Redimensionnement du jeu dans la zone gauche.
+        fitted_game_rect = self.fit_game_surface_rect(game_rect)
+
+        scaled_game_surface = pygame.transform.smoothscale(
+            self.game_surface,
+            (fitted_game_rect.width, fitted_game_rect.height)
+        )
+
+        self.screen.blit(scaled_game_surface, fitted_game_rect)
+
+        # Dessin du panneau webcam à droite.
+        self.camera_panel.draw(
+            screen=self.screen,
+            panel_rect=camera_rect,
+            hand_controller=self.hand_controller
+        )
+
         pygame.display.flip()
+
+    def handle_resize_event(self, event):
+        """
+        Gère le redimensionnement de la fenêtre principale.
+        """
+
+        new_width = max(settings.MIN_WINDOW_WIDTH, event.w)
+        new_height = max(settings.MIN_WINDOW_HEIGHT, event.h)
+
+        self.screen = pygame.display.set_mode(
+            (new_width, new_height),
+            pygame.RESIZABLE
+        )
 
     def release_resources(self):
         """
@@ -326,34 +445,30 @@ class Game:
         running = True
 
         while running:
-            # Limitation des FPS.
-            self.clock.tick(settings.FPS)
+            # delta_time contient la durée réelle de la frame en secondes.
+            self.delta_time = self.clock.tick(settings.FPS) / 1000
 
-            # Lecture des événements Pygame.
             events = pygame.event.get()
 
             for event in events:
                 if event.type == pygame.QUIT:
                     self.state = GameState.QUIT
 
-            # Lecture des commandes.
+                elif event.type == pygame.VIDEORESIZE:
+                    self.handle_resize_event(event)
+
             command = self.read_inputs(events)
 
-            # Gestion des commandes système.
             should_continue_frame = self.handle_system_commands(command)
 
             if self.state == GameState.QUIT:
                 running = False
 
-            # Mise à jour du gameplay uniquement si le jeu est actif.
             if should_continue_frame and self.state == GameState.RUNNING:
                 self.update_gameplay(command)
 
-            # Affichage de la frame.
             if self.state != GameState.QUIT:
                 self.render()
 
-        # Fermeture propre.
         self.release_resources()
-
         sys.exit()
